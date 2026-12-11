@@ -158,7 +158,11 @@ function book_(params) {
 
     var id = 'bk_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
     var createdAt = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
-    sheet.appendRow([id, sundayDate, room, slot, customTime, groupName, phone, pin, note, createdAt]);
+    // appendRow 는 '0000' 을 숫자 0 으로 바꿔 버려서 setValues 로 쓴다(pin 열은 텍스트 서식).
+    var nextRow = sheet.getLastRow() + 1;
+    sheet.getRange(nextRow, 8).setNumberFormat('@');
+    sheet.getRange(nextRow, 1, 1, BOOKING_HEADERS.length)
+      .setValues([[id, sundayDate, room, slot, customTime, groupName, phone, pin, note, createdAt]]);
 
     return {
       ok: true,
@@ -380,7 +384,12 @@ function normPin_(value, strict) {
   var s = String(value).trim().replace(/^'/, '');
   if (s === '0') s = '0000';
   if (!/^\d+$/.test(s)) return strict ? false : '';
-  if (!strict) return s.length > 6 ? s.substring(0, 6) : s;
+  if (!strict) {
+    if (s.length > 6) return s.substring(0, 6);
+    // 0123 이 숫자 123 으로 저장된 경우를 되살린다.
+    if (s.length < 4) return ('0000' + s).slice(-4);
+    return s;
+  }
   if (s.length === 4) return s;
   // 4자리가 아니면 앞을 0 으로 채운다(0000 입력이 0 으로 오는 경우 대비)
   if (s.length < 4) return ('0000' + s).slice(-4);
