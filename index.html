@@ -88,7 +88,11 @@
   }
   .room-ico svg{width:18px;height:18px}
   .room-name{font-size:16.5px;font-weight:800;letter-spacing:-.01em}
-  .room-count{margin-left:auto;font-size:12px;font-weight:700;color:var(--muted)}
+  .room-tag{
+    font-size:11px;font-weight:800;color:var(--accent);background:var(--accent-soft);
+    border:1px solid var(--accent-line);border-radius:999px;padding:3px 8px;white-space:nowrap;
+  }
+  .room-count{margin-left:auto;font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap}
 
   .slots{padding:0 10px 10px}
   .slot{
@@ -230,7 +234,7 @@
   </div>
 
   <div id="rooms"></div>
-  <footer>예약 취소는 예약을 눌러 비밀번호를 입력하시면 됩니다.<br>문의는 교회 사무실로 연락해 주세요.</footer>
+  <footer>예약 취소는 예약을 눌러 비밀번호를 입력하시면 됩니다.<br>회의실은 3부 예배 후에만 예약할 수 있습니다.<br>문의는 교회 사무실로 연락해 주세요.</footer>
 </div>
 
 <div class="overlay" id="overlay"></div>
@@ -314,6 +318,8 @@ var DOW = ['일', '월', '화', '수', '목', '금', '토'];
 var state = {
   rooms: ['회의실', '찬양대연습실', '세번째 방'],
   slots: ['1부 예배 후', '2부 예배 후', '3부 예배 후'],
+  // 장소별 시간 제한 (서버 action=list 의 roomRules 로 채워진다). 회의실은 3부 예배 후 전용.
+  roomRules: { '회의실': { slots: ['3부 예배 후'], custom: false, restricted: true } },
   bookings: [],
   sunday: '',
   loading: true,
@@ -411,6 +417,7 @@ function loadBookings(){
     if (!data || !data.ok) throw new Error((data && data.error) || 'load failed');
     if (data.rooms && data.rooms.length) state.rooms = data.rooms;
     if (data.slots && data.slots.length) state.slots = data.slots;
+    if (data.roomRules && typeof data.roomRules === 'object') state.roomRules = data.roomRules;
     state.bookings = data.bookings || [];
     state.loading = false;
     render();
@@ -438,6 +445,15 @@ function findCustom(list){
 }
 function bookingsOn(sundayDate){
   return state.bookings.filter(function(b){ return b.sundayDate === sundayDate; }).length;
+}
+
+// 이 장소에서 예약할 수 있는 시간과 '기타' 허용 여부. 규칙이 없으면 전체 허용.
+function roomRule(room){
+  var r = state.roomRules ? state.roomRules[room] : null;
+  if (r && r.slots && r.slots.length) {
+    return { slots: r.slots.slice(), custom: r.custom !== false, restricted: !!r.restricted };
+  }
+  return { slots: state.slots.slice(), custom: true, restricted: false };
 }
 
 /* ─────────────────────────  화면  ───────────────────────── */
@@ -483,14 +499,23 @@ function renderRooms(){
     var room = state.rooms[r];
     var list = bookingsFor(state.sunday, room);
     var used = list.length;
+    var rule = roomRule(room);
     html += '<section class="room"><div class="room-head">'
       + '<div class="room-ico">' + roomIcon() + '</div>'
       + '<div class="room-name">' + esc(room) + '</div>'
+      + (rule.restricted ? '<span class="room-tag">' + esc(rule.slots.join(' · ')) + ' 전용</span>' : '')
       + '<div class="room-count">' + (used ? used + '건 예약' : '예약 없음') + '</div>'
       + '</div><div class="slots">';
 
-    for (var s = 0; s < state.slots.length; s++) {
-      var slot = state.slots[s];
+    // 보여 줄 시간 = 이 장소에 허용된 시간 + 예전에 잡혔던 다른 시간대 예약(보이기만 함)
+    var showSlots = rule.slots.slice();
+    for (var p = 0; p < list.length; p++) {
+      var pSlot = list[p].slot;
+      if (pSlot && pSlot !== CUSTOM_SLOT && showSlots.indexOf(pSlot) < 0) showSlots.push(pSlot);
+    }
+
+    for (var s = 0; s < showSlots.length; s++) {
+      var slot = showSlots[s];
       var booked = findFixed(list, slot);
       if (booked) {
         html += '<button class="slot taken" data-id="' + esc(booked.id) + '">'
@@ -504,19 +529,24 @@ function renderRooms(){
     }
 
     var customs = findCustom(list);
-    html += '<div class="etc"><div class="etc-title">기타 시간</div>';
-    if (customs.length) {
-      for (var c = 0; c < customs.length; c++) {
-        var b = customs[c];
-        html += '<button class="etc-item" data-id="' + esc(b.id) + '">'
-          + '<span class="t">' + esc(b.customTime || '시간 미정') + '</span>'
-          + '<span class="g">· ' + esc(b.groupName) + '</span></button>';
+    if (rule.custom || customs.length) {
+      html += '<div class="etc"><div class="etc-title">기타 시간</div>';
+      if (customs.length) {
+        for (var c = 0; c < customs.length; c++) {
+          var b = customs[c];
+          html += '<button class="etc-item" data-id="' + esc(b.id) + '">'
+            + '<span class="t">' + esc(b.customTime || '시간 미정') + '</span>'
+            + '<span class="g">· ' + esc(b.groupName) + '</span></button>';
+        }
+      } else {
+        html += '<div class="etc-item" style="color:#8b97a4;cursor:default">아직 예약이 없습니다</div>';
       }
-    } else {
-      html += '<div class="etc-item" style="color:#8b97a4;cursor:default">아직 예약이 없습니다</div>';
+      if (rule.custom) {
+        html += '<button class="etc-add" data-book="1" data-room="' + esc(room) + '" data-slot="' + CUSTOM_SLOT + '">+ 기타 시간 예약</button>';
+      }
+      html += '</div>';
     }
-    html += '<button class="etc-add" data-book="1" data-room="' + esc(room) + '" data-slot="' + CUSTOM_SLOT + '">+ 기타 시간 예약</button>';
-    html += '</div></div></section>';
+    html += '</div></section>';
   }
   host.innerHTML = html;
 }

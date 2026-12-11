@@ -6,8 +6,11 @@
  *  - Settings : key | value   (admin_pin, rooms, slots)
  *
  * API (GET · POST 모두 지원)
- *  - action=list                     → { ok, rooms, slots, bookings, serverTime }
+ *  - action=list                     → { ok, rooms, slots, roomRules, customSlot, bookings, serverTime }
  *  - action=book                     → 예약 추가 (고정 시간은 1개만, 기타는 여러 개)
+ *
+ * 장소별 시간 제한
+ *  - 회의실은 '3부 예배 후' 에만 예약할 수 있다(1부·2부·기타 불가). 아래 ROOM_SLOTS 참고.
  *  - action=cancel&id=..&pin=..      → 예약 취소 (관리자 비밀번호도 허용)
  *  - GET 에 callback=함수명 을 주면 JSONP 로 응답
  *
@@ -21,6 +24,11 @@ var SETTINGS_HEADERS = ['key', 'value'];
 var DEFAULT_ROOMS = ['회의실', '찬양대연습실', '세번째 방'];
 var DEFAULT_SLOTS = ['1부 예배 후', '2부 예배 후', '3부 예배 후'];
 var CUSTOM_SLOT = '기타';
+/**
+ * 장소별로 예약할 수 있는 시간을 제한한다. 여기에 없는 장소는 slots 전체와 '기타'를 모두 쓸 수 있다.
+ *  - 회의실: 3부 예배 후 전용
+ */
+var ROOM_SLOTS = { '회의실': ['3부 예배 후'] };
 var DEFAULT_ADMIN_PIN = 'ADMIN_PIN_HERE';
 var DEFAULT_BOOKING_PIN = '0000';
 
@@ -104,6 +112,7 @@ function list_(params) {
     rooms: conf.rooms,
     slots: conf.slots,
     customSlot: CUSTOM_SLOT,
+    roomRules: buildRoomRules_(conf),
     bookings: bookings,
     serverTime: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm')
   };
@@ -124,9 +133,15 @@ function book_(params) {
   var conf = readConfig_();
   if (conf.rooms.indexOf(room) < 0) return { ok: false, error: '장소를 선택해 주세요.' };
 
+  var rule = roomRule_(conf, room);
   var isCustom = (slot === CUSTOM_SLOT);
-  if (!isCustom && conf.slots.indexOf(slot) < 0) return { ok: false, error: '시간을 선택해 주세요.' };
-  if (isCustom && !customTime) return { ok: false, error: '기타 시간을 입력해 주세요.' };
+  if (isCustom) {
+    if (!rule.custom) return { ok: false, error: rule.error };
+    if (!customTime) return { ok: false, error: '기타 시간을 입력해 주세요.' };
+  } else {
+    if (conf.slots.indexOf(slot) < 0) return { ok: false, error: '시간을 선택해 주세요.' };
+    if (rule.slots.indexOf(slot) < 0) return { ok: false, error: rule.error };
+  }
   if (!groupName) return { ok: false, error: '소그룹명(이름)을 입력해 주세요.' };
   if (groupName.length > 60) groupName = groupName.substring(0, 60);
   if (customTime.length > 40) customTime = customTime.substring(0, 40);
@@ -344,6 +359,50 @@ function readConfig_() {
   return { rooms: rooms, slots: slots, adminPin: adminPin };
 }
 
+/* ─────────────────────────  장소별 시간 제한  ───────────────────────── */
+
+/** 한 장소에서 예약할 수 있는 시간과 '기타' 허용 여부, 제한 안내 문구. */
+function roomRule_(conf, room) {
+  var key = String(room || '').trim();
+  if (!Object.prototype.hasOwnProperty.call(ROOM_SLOTS, key)) {
+    return { room: key, slots: conf.slots.slice(), custom: true, restricted: false, error: '' };
+  }
+  var only = ROOM_SLOTS[key];
+  var out = [];
+  for (var i = 0; i < only.length; i++) {
+    if (conf.slots.indexOf(only[i]) >= 0) out.push(only[i]);
+  }
+  if (!out.length) out = only.slice();
+  return {
+    room: key,
+    slots: out,
+    custom: false,
+    restricted: true,
+    error: subject_(key) + ' ' + out.join(', ') + '에만 예약할 수 있습니다.'
+  };
+}
+
+/** 화면에서 쓰도록 모든 장소의 규칙을 한 번에 돌려준다. */
+function buildRoomRules_(conf) {
+  var out = {};
+  for (var i = 0; i < conf.rooms.length; i++) {
+    var r = roomRule_(conf, conf.rooms[i]);
+    out[r.room] = { slots: r.slots, custom: r.custom, restricted: r.restricted };
+  }
+  return out;
+}
+
+/** 받침에 따라 '은'/'는' 을 붙인다. (회의실은 / 세번째 방은 / 연습실은) */
+function subject_(word) {
+  var s = String(word || '').trim();
+  if (!s) return s;
+  var code = s.charCodeAt(s.length - 1);
+  if (code >= 0xAC00 && code <= 0xD7A3) {
+    return s + (((code - 0xAC00) % 28) ? '은' : '는');
+  }
+  return s + '은(는)';
+}
+
 function setSetting_(sheet, key, value) {
   var last = sheet.getLastRow();
   if (last > 1) {
@@ -411,6 +470,7 @@ function setup() {
     spreadsheet: getSs_().getUrl(),
     rooms: conf.rooms,
     slots: conf.slots,
+    roomRules: buildRoomRules_(conf),
     bookings: readBookings_(sheet).length
   };
   Logger.log(JSON.stringify(info, null, 2));
