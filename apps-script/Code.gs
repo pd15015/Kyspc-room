@@ -10,7 +10,7 @@
  *  - action=book                     → 예약 추가 (고정 시간은 1개만, 기타는 여러 개)
  *
  * 장소별 시간 제한
- *  - 회의실·찬양대연습실은 '3부 예배 후' 에만 예약할 수 있다(1부·2부·기타 불가). 아래 ROOM_SLOTS 참고.
+ *  - 회의실·찬양대연습실은 '3부 예배 후' 와 '기타'(직접 적는 시간)만 예약할 수 있다. 아래 ROOM_SLOTS·ROOM_CUSTOM 참고.
  *  - 세번째 방은 1부·2부·3부 예배 후와 기타 시간을 모두 쓸 수 있다.
  *  - action=cancel&id=..&pin=..      → 예약 취소 (관리자 비밀번호도 허용)
  *  - GET 에 callback=함수명 을 주면 JSONP 로 응답
@@ -27,10 +27,12 @@ var DEFAULT_SLOTS = ['1부 예배 후', '2부 예배 후', '3부 예배 후'];
 var CUSTOM_SLOT = '기타';
 /**
  * 장소별로 예약할 수 있는 시간을 제한한다. 여기에 없는 장소는 slots 전체와 '기타'를 모두 쓸 수 있다.
- *  - 회의실: 3부 예배 후 전용
- *  - 찬양대연습실: 3부 예배 후 전용
+ *  - 회의실: 3부 예배 후
+ *  - 찬양대연습실: 3부 예배 후
  */
 var ROOM_SLOTS = { '회의실': ['3부 예배 후'], '찬양대연습실': ['3부 예배 후'] };
+/** 위 장소에서 '기타'(직접 적는 시간)도 받을지. 여기 없는 장소는 기타 허용. */
+var ROOM_CUSTOM = { '회의실': true, '찬양대연습실': true };
 var DEFAULT_ADMIN_PIN = 'ADMIN_PIN_HERE';
 var DEFAULT_BOOKING_PIN = '0000';
 
@@ -375,12 +377,13 @@ function roomRule_(conf, room) {
     if (conf.slots.indexOf(only[i]) >= 0) out.push(only[i]);
   }
   if (!out.length) out = only.slice();
+  var custom = ROOM_CUSTOM[key] !== false;
   return {
     room: key,
     slots: out,
-    custom: false,
+    custom: custom,
     restricted: true,
-    error: subject_(key) + ' ' + out.join(', ') + '에만 예약할 수 있습니다.'
+    error: subject_(key) + ' ' + out.join(', ') + (custom ? ' 또는 기타 시간' : '') + '에만 예약할 수 있습니다.'
   };
 }
 
