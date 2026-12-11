@@ -234,7 +234,7 @@
   </div>
 
   <div id="rooms"></div>
-  <footer>예약 취소는 예약을 눌러 비밀번호를 입력하시면 됩니다.<br>회의실은 3부 예배 후에만 예약할 수 있습니다.<br>문의는 교회 사무실로 연락해 주세요.</footer>
+  <footer>예약 취소는 예약을 눌러 비밀번호를 입력하시면 됩니다.<br>회의실과 찬양대연습실은 3부 예배 후에만 예약할 수 있습니다.<br>문의는 교회 사무실로 연락해 주세요.</footer>
 </div>
 
 <div class="overlay" id="overlay"></div>
@@ -318,8 +318,11 @@ var DOW = ['일', '월', '화', '수', '목', '금', '토'];
 var state = {
   rooms: ['회의실', '찬양대연습실', '세번째 방'],
   slots: ['1부 예배 후', '2부 예배 후', '3부 예배 후'],
-  // 장소별 시간 제한 (서버 action=list 의 roomRules 로 채워진다). 회의실은 3부 예배 후 전용.
-  roomRules: { '회의실': { slots: ['3부 예배 후'], custom: false, restricted: true } },
+  // 장소별 시간 제한 (서버 action=list 의 roomRules 로 채워진다). 회의실·찬양대연습실은 3부 예배 후 전용.
+  roomRules: {
+    '회의실': { slots: ['3부 예배 후'], custom: false, restricted: true },
+    '찬양대연습실': { slots: ['3부 예배 후'], custom: false, restricted: true }
+  },
   bookings: [],
   sunday: '',
   loading: true,
