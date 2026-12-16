@@ -362,12 +362,55 @@ function longLabel(s){
 }
 
 /* ─────────────────────────  통신  ───────────────────────── */
+function buildQuery(params){
+  var q = [];
+  for (var k in params) {
+    if (!Object.prototype.hasOwnProperty.call(params, k)) continue;
+    if (params[k] === undefined || params[k] === null) continue;
+    q.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k]));
+  }
+  return q.join('&');
+}
+
+// 읽기 요청: fetch(GET, CORS). Apps Script 는 script.google.com 에서
+// script.googleusercontent.com 으로 302 를 주는데 두 응답 모두
+// Access-Control-Allow-Origin: * 라 브라우저 fetch 가 그대로 따라갈 수 있다.
+function getRequest(params){
+  var url = API_URL + '?' + buildQuery(params) + '&_=' + Date.now();
+  var opts = {
+    method: 'GET',
+    mode: 'cors',
+    credentials: 'omit',
+    redirect: 'follow',
+    cache: 'no-store'
+  };
+  var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  if (ctrl) opts.signal = ctrl.signal;
+
+  // 20초 안에 응답이 없으면 끊고 JSONP로 넘어간다 (멈춘 요청이 화면을 잡고 있지 않도록).
+  return new Promise(function(resolve, reject){
+    var timer = setTimeout(function(){
+      if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+      reject(new Error('timeout'));
+    }, 20000);
+    fetch(url, opts).then(function(r){ clearTimeout(timer); resolve(r); },
+      function(err){ clearTimeout(timer); reject(err); });
+  }).then(function(r){
+    if (!r.ok) throw new Error('http ' + r.status);
+    return r.text();
+  }).then(function(text){
+    var data = JSON.parse(text);
+    if (!data || typeof data.ok === 'undefined') throw new Error('bad response');
+    return data;
+  });
+}
+
 var jsonpSeq = 0;
 function jsonp(params){
   return new Promise(function(resolve, reject){
     var name = '__kyspcRoom' + (++jsonpSeq) + '_' + Date.now();
     var script = document.createElement('script');
-    var timer = setTimeout(function(){ cleanup(); reject(new Error('timeout')); }, 15000);
+    var timer = setTimeout(function(){ cleanup(); reject(new Error('timeout')); }, 25000);
     function cleanup(){
       clearTimeout(timer);
       try { delete window[name]; } catch (e) { window[name] = undefined; }
@@ -375,13 +418,8 @@ function jsonp(params){
     }
     window[name] = function(data){ cleanup(); resolve(data); };
     script.onerror = function(){ cleanup(); reject(new Error('network')); };
-    var q = [];
     params.callback = name;
-    for (var k in params) {
-      if (params[k] === undefined || params[k] === null) continue;
-      q.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k]));
-    }
-    script.src = API_URL + '?' + q.join('&');
+    script.src = API_URL + '?' + buildQuery(params);
     document.body.appendChild(script);
   });
 }
@@ -412,19 +450,32 @@ function send(params){
   });
 }
 
+// 읽기 한 번: fetch 먼저, 막히면 예전 방식(JSONP script)으로 넘어간다.
+function listBookings(){
+  return getRequest({ action: 'list' }).catch(function(){
+    return jsonp({ action: 'list' });
+  });
+}
+
+function applyList(data){
+  if (!data || !data.ok) throw new Error((data && data.error) || 'load failed');
+  if (data.rooms && data.rooms.length) state.rooms = data.rooms;
+  if (data.slots && data.slots.length) state.slots = data.slots;
+  if (data.roomRules && typeof data.roomRules === 'object') state.roomRules = data.roomRules;
+  state.bookings = data.bookings || [];
+  state.loading = false;
+  state.failed = false;
+  render();
+}
+
 function loadBookings(){
   state.loading = true;
   state.failed = false;
   render();
-  return jsonp({ action: 'list' }).then(function(data){
-    if (!data || !data.ok) throw new Error((data && data.error) || 'load failed');
-    if (data.rooms && data.rooms.length) state.rooms = data.rooms;
-    if (data.slots && data.slots.length) state.slots = data.slots;
-    if (data.roomRules && typeof data.roomRules === 'object') state.roomRules = data.roomRules;
-    state.bookings = data.bookings || [];
-    state.loading = false;
-    render();
-  }).catch(function(){
+  return listBookings().catch(function(){
+    // 모바일·크롬 커스텀 탭에서 첫 요청이 콜드 스타트로 늦어질 때가 있어 1초 뒤 한 번 더 시도한다.
+    return new Promise(function(resolve){ setTimeout(resolve, 1000); }).then(listBookings);
+  }).then(applyList).catch(function(){
     state.loading = false;
     state.failed = true;
     render();
