@@ -164,6 +164,7 @@
   .grab{width:38px;height:4px;border-radius:99px;background:#dfe4ea;margin:8px auto 10px}
   .sheet h2{margin:0;font-size:19px;letter-spacing:-.01em;font-weight:800}
   .sheet .where{margin:6px 0 0;font-size:13.5px;color:var(--ink-soft);font-weight:600}
+  .sheet .sheet-note{margin:10px 0 0;background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:12px;padding:9px 12px;font-size:12.5px;color:var(--accent);font-weight:700;line-height:1.5}
   .field{margin-top:14px}
   .field label{display:block;font-size:12.5px;font-weight:800;color:var(--ink-soft);margin-bottom:6px}
   .field .hint{font-weight:600;color:var(--muted);font-size:11.5px;margin-left:4px}
@@ -174,6 +175,8 @@
   .field input:focus,.field textarea:focus{border-color:var(--accent-line);background:#fff;box-shadow:0 0 0 3px rgba(31,111,92,.08)}
   .field textarea{resize:vertical;min-height:64px}
   .field .err{font-size:12px;color:var(--warn);font-weight:700;margin-top:6px;display:none}
+  .field .dup-hint{display:none;font-size:12px;color:var(--warn);font-weight:700;margin-top:6px;line-height:1.45}
+  .field .dup-hint.on{display:block}
   .field.bad input{border-color:#e7b3ad;background:var(--warn-soft)}
   .field.bad .err{display:block}
   .form-err{
@@ -234,7 +237,7 @@
   </div>
 
   <div id="rooms"></div>
-  <footer>예약 취소는 예약을 눌러 비밀번호를 입력하시면 됩니다.<br>회의실과 찬양대연습실은 3부 예배 후 또는 기타 시간에만 예약할 수 있습니다.<br>문의는 교회 사무실로 연락해 주세요.</footer>
+  <footer>예약 취소는 예약을 눌러 비밀번호를 입력하시면 됩니다.<br>회의실과 찬양대연습실은 3부 예배 후 또는 기타 시간에만 예약할 수 있습니다.<br>한 사람/소그룹당 주일 1개 장소만 예약할 수 있습니다. (다른 장소로 옮기려면 기존 예약을 먼저 취소해 주세요.)<br>문의는 교회 사무실로 연락해 주세요.</footer>
 </div>
 
 <div class="overlay" id="overlay"></div>
@@ -245,6 +248,7 @@
     <div class="grab"></div>
     <h2 id="bookTitle">예약하기</h2>
     <p class="where" id="bookWhere"></p>
+    <p class="sheet-note">한 사람/소그룹당 주일 1개 장소만 예약할 수 있습니다. 이미 예약한 주일에는 다른 장소를 잡을 수 없고, 기존 예약을 취소하면 다시 예약할 수 있습니다.</p>
 
     <div class="field" id="fCustom" style="display:none">
       <label for="customTime">시간 <span class="hint">예: 오후 2시~4시</span></label>
@@ -256,6 +260,7 @@
       <label for="groupName">소그룹명 / 이름</label>
       <input id="groupName" type="text" placeholder="예: 사랑 소그룹" autocomplete="name">
       <div class="err">소그룹명을 입력해 주세요.</div>
+      <div class="dup-hint" id="groupDupHint"></div>
     </div>
 
     <div class="field">
@@ -501,6 +506,40 @@ function bookingsOn(sundayDate){
   return state.bookings.filter(function(b){ return b.sundayDate === sundayDate; }).length;
 }
 
+/* ─────────────────────────  주일 1인·1그룹 1장소 제한  ───────────────────────── */
+// 서버(Code.gs)와 같은 규칙으로 이름을 비교한다: 공백·대소문자 무시.
+function normNameKey(s){
+  s = String(s === undefined || s === null ? '' : s);
+  if (s.normalize) { try { s = s.normalize('NFC'); } catch (e) {} }
+  return s.replace(/\s+/g, '').toLowerCase();
+}
+// 같은 주일에 이미 예약된 같은 소그룹명을 화면에 불러온 목록에서 찾는다(연락처는 공개 목록에 없어 서버가 최종 검사).
+function findSameSundayBooking(sundayDate, groupName){
+  var key = normNameKey(groupName);
+  if (!key) return null;
+  for (var i = 0; i < state.bookings.length; i++) {
+    var b = state.bookings[i];
+    if (b.sundayDate === sundayDate && normNameKey(b.groupName) === key) return b;
+  }
+  return null;
+}
+function onePerSundayMessage(b){
+  var time = b.slot === CUSTOM_SLOT ? (b.customTime || '기타 시간') : b.slot;
+  return '한 사람/소그룹당 주일 1개 장소만 예약할 수 있습니다. 이 주일에는 이미 \'' + b.room + ' · ' + time + '\'에 \'' + b.groupName + '\' 이름으로 예약되어 있습니다. 다른 장소로 옮기려면 기존 예약을 취소한 뒤 다시 예약해 주세요.';
+}
+function updateDupHint(){
+  var el = document.getElementById('groupDupHint');
+  if (!el) return;
+  var dup = findSameSundayBooking(state.sunday, document.getElementById('groupName').value);
+  if (dup) {
+    el.textContent = onePerSundayMessage(dup);
+    el.classList.add('on');
+  } else {
+    el.textContent = '';
+    el.classList.remove('on');
+  }
+}
+
 // 이 장소에서 예약할 수 있는 시간과 '기타' 허용 여부. 규칙이 없으면 전체 허용.
 function roomRule(room){
   var r = state.roomRules ? state.roomRules[room] : null;
@@ -650,6 +689,7 @@ function openBook(room, slot){
   document.getElementById('pin').value = '';
   document.getElementById('note').value = '';
   ['fCustom', 'fGroup', 'fPin'].forEach(function(f){ document.getElementById(f).classList.remove('bad'); });
+  updateDupHint();
   showErr('bookErr', '');
   document.getElementById('bookSubmit').disabled = false;
   openSheet('bookSheet');
@@ -715,7 +755,7 @@ function submitBook(){
     btn.textContent = '예약하기';
     if (!data || !data.ok) {
       showErr('bookErr', (data && data.error) || '예약하지 못했습니다.');
-      if (data && /이미 예약/.test(data.error || '')) loadBookings();
+      if (data && /이미 예약|한 장소만/.test(data.error || '')) loadBookings();
       return;
     }
     closeSheets();
@@ -788,6 +828,7 @@ document.addEventListener('click', function(ev){
 });
 
 document.getElementById('overlay').addEventListener('click', closeSheets);
+document.getElementById('groupName').addEventListener('input', updateDupHint);
 document.getElementById('bookSubmit').addEventListener('click', submitBook);
 document.getElementById('cancelSubmit').addEventListener('click', submitCancel);
 document.getElementById('refreshBtn').addEventListener('click', function(){

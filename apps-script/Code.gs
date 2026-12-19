@@ -8,6 +8,8 @@
  * API (GET · POST 모두 지원)
  *  - action=list                     → { ok, rooms, slots, roomRules, customSlot, bookings, serverTime }
  *  - action=book                     → 예약 추가 (고정 시간은 1개만, 기타는 여러 개)
+ *                                      한 사람/소그룹당 같은 주일에 1개 장소만 예약할 수 있다.
+ *                                      (같은 소그룹명 또는 같은 연락처로 이미 예약이 있으면 거절. 취소하면 다시 예약 가능)
  *
  * 장소별 시간 제한
  *  - 회의실·찬양대연습실은 '3부 예배 후' 와 '기타'(직접 적는 시간)만 예약할 수 있다. 아래 ROOM_SLOTS·ROOM_CUSTOM 참고.
@@ -174,6 +176,11 @@ function book_(params) {
         }
       }
     }
+
+    // 한 사람/소그룹당 주일 1개 장소만 예약한다. 같은 주일에 같은 소그룹명(공백·대소문자 무시) 또는
+    // 같은 연락처(숫자만 비교)로 이미 예약이 있으면 거절한다. 취소하면 행이 지워지므로 다시 예약할 수 있다.
+    var dup = findSameSundayBooking_(rows, sundayDate, groupName, phone);
+    if (dup) return { ok: false, error: onePerSundayError_(dup) };
 
     var id = 'bk_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
     var createdAt = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
@@ -440,6 +447,40 @@ function normDate_(value) {
   var m = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
   if (!m) return '';
   return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+}
+
+/** 이름 비교용 키: 공백을 모두 없애고 소문자로 맞춘다. (예: '사랑 소그룹' = '사랑소그룹') */
+function nameKey_(value) {
+  var s = String(value || '');
+  if (s.normalize) { try { s = s.normalize('NFC'); } catch (e) {} }
+  return s.replace(/\s+/g, '').toLowerCase();
+}
+
+/** 연락처 비교용 키: 숫자만 남기고, 국가번호 +82(82)로 시작하면 0으로 맞춘다. */
+function phoneKey_(value) {
+  var d = String(value || '').replace(/\D+/g, '');
+  if (d.length >= 11 && d.substring(0, 2) === '82') d = '0' + d.substring(2);
+  return d;
+}
+
+/** 같은 주일에 이미 예약된 같은 사람/소그룹(소그룹명 또는 연락처 일치)을 찾는다. 없으면 null. */
+function findSameSundayBooking_(rows, sundayDate, groupName, phone) {
+  var nk = nameKey_(groupName);
+  var pk = phoneKey_(phone);
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (r.sundayDate !== sundayDate) continue;
+    if (nk && nameKey_(r.groupName) === nk) return r;
+    if (pk && phoneKey_(r.phone) === pk) return r;
+  }
+  return null;
+}
+
+/** 주일 1인·1그룹 1장소 제한 오류 문구. */
+function onePerSundayError_(dup) {
+  var time = (dup.slot === CUSTOM_SLOT) ? (dup.customTime || '기타 시간') : dup.slot;
+  return '한 사람/소그룹당 주일 1개 장소만 예약할 수 있습니다. 이 주일에는 이미 \'' + dup.room + ' · ' + time
+    + '\'에 \'' + dup.groupName + '\' 이름으로 예약되어 있습니다. 다른 장소로 옮기려면 기존 예약을 취소한 뒤 다시 예약해 주세요.';
 }
 
 /** pin 은 항상 4자리 문자열. strict=true 이면 4자리가 아닐 때 false 를 돌려준다. */
