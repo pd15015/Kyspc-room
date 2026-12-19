@@ -754,8 +754,14 @@ function submitBook(){
     btn.disabled = false;
     btn.textContent = '예약하기';
     if (!data || !data.ok) {
-      showErr('bookErr', (data && data.error) || '예약하지 못했습니다.');
-      if (data && /이미 예약|한 장소만/.test(data.error || '')) loadBookings();
+      var msg = (data && data.error) || '예약하지 못했습니다.';
+      showErr('bookErr', msg);
+      // 같은 안내가 입력칸 아래 힌트와 겹쳐 보이지 않게, 제출 오류로 보여 줄 때는 힌트를 잠시 숨긴다.
+      if (/한 사람\/소그룹당/.test(msg)) {
+        var dupHint = document.getElementById('groupDupHint');
+        if (dupHint) dupHint.classList.remove('on');
+      }
+      if (data && /이미 예약|한 장소만/.test(msg)) loadBookings();
       return;
     }
     closeSheets();
